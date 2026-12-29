@@ -1,32 +1,17 @@
-# PCGCv2 — Reproduction Study
+# Reproducing PCGCv2 on 8iVFB
 
-A reproduction of **PCGCv2** (*Multiscale Point Cloud Geometry Compression*, Wang et al., DCC 2021).
+[English report](report/PCGCv2_Reproduction_Report.pdf) · [中文报告](report/PCGCv2_Reproduction_Report_zh.pdf) · [Rate–distortion plots](figures/rd_curve.png) · [Training log](logs/training_epoch1-18.log)
 
-> **This is a reproduction study, not original research.**
-> I did not design the method, write the model, or train the released checkpoints.
-> The algorithm, source code, pre-trained models, and test data are all the work of the
-> original authors (see [Original work](#original-work)). This repository contains only
-> *my own* reproduction report, result figures, training log, and study notes — it does
-> **not** include the PCGCv2 source code. To run PCGCv2, clone the
-> [original repository](https://github.com/NJUVISION/PCGCv2) directly.
+How closely do the released PCGCv2 checkpoints reproduce the authors' reported **geometry compression** results?
 
-**Where this sits.** PCGCv2 is the multiscale sparse-tensor foundation that the learned
-point cloud coding line is built on, and reproducing it was the groundwork for my ongoing
-master's thesis on point cloud *attribute* compression (FAU LMS, submission December 2026).
-That later work is separate and not in this repository. This one remains what it says above:
-a reproduction study, not original research.
+I set up the CUDA and MinkowskiEngine environment, ran the evaluation, and compared the output with the original reference tables. I also ran a separate training experiment to check the optimization pipeline.
 
-The goal of the exercise was the **"reproduce the paper's metrics"** level of reproduction:
-not merely getting the code to run, but obtaining bpp / D1 PSNR / D2 PSNR on the same
-8iVFB dataset, drawing the rate–distortion curves, and checking them against the authors'
-officially published results.
+| Experiment | Protocol | Observation |
+| --- | --- | --- |
+| Released checkpoints | 4 sequences × 7 rates, D1 and D2 PSNR | Maximum absolute difference of **0.0025 dB** from the reference |
+| Separate training run | 18 of 50 epochs, one checkpoint | D1 PSNR roughly 0.3–0.5 dB below the fully trained model at a similar bitrate |
 
-## Updates
-
-<!-- New entries go to the TOP. Old entries are NEVER modified.
-     Date format: YYYY-MM-DD. -->
-
-- **2026-08-15** — Cross-linked the evaluation and corpus tooling. The BD-rate and RD-curve arithmetic used here is now available as a standalone package, pcc-eval-toolkit, which also adds bit-exact round-trip verification. Corpus-side occupancy statistics live in pcc-corpus-probe. Added a positioning note connecting this reproduction to the ongoing attribute-compression thesis; the reproduction results and their limitations are unchanged.
+Wang et al. developed PCGCv2 and supplied the code and pretrained models. This repository contains my reproduction report, figures, notes and logs. Use the [authors' implementation](https://github.com/NJUVISION/PCGCv2) to run the codec.
 
 ## Original work
 
@@ -47,8 +32,7 @@ against the authors' official result CSVs bundled in the repository.
 Solid lines are my results; dashed lines are the authors' official results. The two
 overlap almost exactly. Comparing all **28 points** (4 sequences × 7 rate models)
 numerically, the largest deviation in D1/D2 PSNR from the official results was
-**0.0025 dB** — a difference at the level of floating-point non-determinism in the coding
-process. Within that tolerance the results match the published numbers.
+**0.0025 dB**. The comparison measures numerical agreement with the released checkpoints.
 
 Representative numbers for the `longdress` sequence (full tables for all four sequences are
 in the [reproduction report](report/)):
@@ -71,17 +55,11 @@ at **epoch 18 of the paper's 50** (~9 hours of training).
 
 ![Training and validation loss vs. epoch](figures/train_loss.png)
 
-Both training and validation loss drop quickly in the first few epochs and then flatten,
-with no divergence or oscillation — the training pipeline runs correctly and the model
-converges. The epoch-18 checkpoint scored D1 PSNR ~0.3–0.5 dB below the authors'
-fully-trained model at a comparable bitrate. That gap is consistent with having done only
-about a third of the training; it confirms the training procedure works, but is **not** a
-claim of matching the paper's trained model. Reproducing that would need the full 50 epochs.
+Training and validation losses fell in the first few epochs and then flattened. I stopped at epoch 18, so this run only tests part of the original training schedule. The reference comparison above uses the authors’ checkpoints.
 
 ## Environment
 
-PCGCv2 depends on **MinkowskiEngine** (sparse convolution), which requires an NVIDIA CUDA
-GPU; my Mac has none, so the whole reproduction ran on a rented cloud GPU.
+I used the following environment for the published-checkpoint evaluation and the separate training run.
 
 | Component | Version / Configuration |
 |---|---|
@@ -97,26 +75,11 @@ GPU; my Mac has none, so the whole reproduction ran on a rented cloud GPU.
 | tmc3 | v12 (binary bundled in the repo) |
 | Other | h5py, pandas 1.1.5, open3d 0.13, matplotlib 3.3.4, ninja |
 
-The Python 3.8 / CUDA 11.1 / PyTorch 1.8.1 combination compiled MinkowskiEngine on the
-first try; newer CUDA versions are reported to fail.
+## Reproduction checklist
 
-## Reproduction challenges (summary)
-
-The full account is in the [report](report/); the main pitfalls were:
-
-- **MinkowskiEngine compilation** — the riskiest step; only succeeded by pinning the exact
-  Python 3.8 / CUDA 11.1 / PyTorch 1.8.1 versions and pre-installing `libopenblas` + `ninja`.
-- **Cloud platform** — could not pass real-name verification on AutoDL from outside China;
-  switched to RunPod. RunPod's default image is CUDA 12.4, so a custom CUDA-11.1 image and
-  an Ampere-generation GPU were both required.
-- **Ephemeral disk** — RunPod resets the container disk on stop; everything had to live in
-  the persistent `/workspace` volume, with a `rebuild.sh` to restore the environment.
-- **Slow data download** — the Nanjing University netdisk was tens of KB/s from abroad;
-  `aria2` multi-threaded download brought it to ~3 MB/s.
-- **Dependency conflicts** — `pandas` pinned to 1.1.5 and `matplotlib` to 3.3.4 to avoid
-  pulling incompatible NumPy/torch versions.
-- **`test.py` overwrote the authors' official result CSVs** in `results/`; restored them
-  via `git` so the numerical comparison was still possible.
+1. **Keep a read-only copy of the reference CSV files.** The evaluation script writes into the same results directory as the original tables. Check the originals into a separate directory before running it.
+2. **Match the runtime.** I installed OpenBLAS and Ninja before building MinkowskiEngine with the versions above. I pinned pandas and Matplotlib to keep the numerical dependencies compatible.
+3. **Match each row by sequence and rate model.** Compare bits per point, point-to-point PSNR (D1) and point-to-plane PSNR (D2) separately. Keep the 18-epoch checkpoint out of the reference comparison.
 
 ## Repository contents
 
@@ -139,9 +102,7 @@ pcgcv2-reproduction/
 Tooling that came out of this reproduction and the work that followed it:
 
 - [pcc-eval-toolkit](https://github.com/Tianhao1314/pcc-eval-toolkit) — BD-rate / BD-PSNR,
-  RD curves and MPEG-CTC-style reporting, plus codec-agnostic bit-exact round-trip
-  verification. The RD arithmetic behind the curves above, packaged and tested. Contains no
-  codec.
+  rate–distortion plots and codec consistency checks.
 - [pcc-corpus-probe](https://github.com/Tianhao1314/pcc-corpus-probe) — multiscale occupancy
   statistics for point cloud corpora, and a measure of how far apart two corpora sit.
 - [pcc-notes](https://github.com/Tianhao1314/pcc-notes) — learning notes on point cloud
